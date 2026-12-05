@@ -80,6 +80,11 @@ pub const TABLE: &[(&str, AutomationPolicy, CommandEffect)] = &[
     ("draw.polyline", InteractiveInApp, Mutation),
     ("draw.spline", InteractiveInApp, Mutation),
     ("draw.hatch", InteractiveInApp, Mutation),
+    // The Hatch Creation tab's buttons only answer a HATCH already running.
+    ("hatch.pick_points", Denied, Ui),
+    ("hatch.select", Denied, Ui),
+    ("hatch.set_origin", Denied, Ui),
+    ("hatch.finish", Denied, Ui),
     ("annotate.mtext", InteractiveInApp, Mutation),
     ("annotate.text", InteractiveInApp, Mutation),
     ("annotate.mtedit", InteractiveInApp, Mutation),

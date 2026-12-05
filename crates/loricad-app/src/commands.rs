@@ -16,8 +16,6 @@ use crate::draw::draw_line;
 use crate::edges::{extend_objects, trim_objects};
 use crate::ellipse_cmd::draw_ellipse;
 use crate::explode::explode_objects;
-use crate::hatch_cmd::hatch_objects;
-use crate::hatch_edit::hatch_edit;
 use crate::join::join_objects;
 use crate::layout_cmd::{layout_command, mview, vplayer, vpscale};
 use crate::leader_cmd::draw_leader;
@@ -38,6 +36,7 @@ use crate::scale_rotate::{rotate_objects, scale_objects};
 use crate::selection::{crossing_polygon, fence, window_polygon};
 use crate::spline_cmd::draw_spline;
 use crate::stretch::stretch_objects;
+use crate::{hatch_cmd::hatch_objects, hatch_edit::hatch_edit};
 
 use crate::dock::{LayoutRequest, PanelTab};
 use crate::state::AppState;
@@ -67,6 +66,7 @@ pub fn build_registry() -> Registry<AppState> {
         crate::measure_geom_cmd::commands(),
         crate::xref_cmd::commands(),
         crate::image_cmd::commands(),
+        crate::ribbon_def::hatch_commands(),
     ];
     for command in all().into_iter().chain(tables.into_iter().flatten()) {
         registry

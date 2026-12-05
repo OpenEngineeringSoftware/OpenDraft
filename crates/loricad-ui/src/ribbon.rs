@@ -22,8 +22,9 @@
 //! In a window too narrow for the tab, panels collapse one at a time to a
 //! button that opens the whole panel (see `collapse.rs`).
 //!
-//! Not implemented yet: stages between a whole panel and a button, galleries,
-//! pinning an expanded panel open.
+//! Not implemented yet: stages between a whole panel and a button, a gallery
+//! of the ribbon's own (the app draws one in a [`Column::Slot`]), pinning an
+//! expanded panel open.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -152,6 +153,12 @@ pub enum Column {
     Stack(Vec<Item>),
     /// Up to three rows of small controls.
     Rows(Vec<Vec<Cell>>),
+    /// Room `width` wide and as tall as a large button, for a control the
+    /// app draws, named by `id` (a gallery, a set of fields).
+    Slot { id: &'static str, width: f32 },
+    /// As [`Column::Slot`], at least `width` wide, and taking as well the
+    /// width the tab leaves over (a gallery). One to a tab.
+    Stretch { id: &'static str, width: f32 },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -231,6 +238,8 @@ pub trait CommandSource {
 struct Ctx<'a> {
     pub(super) theme: &'a Theme,
     pub(super) source: &'a dyn CommandSource,
+    /// The width the tab leaves over, given to its [`Column::Stretch`].
+    pub(super) spare: f32,
 }
 
 impl Ctx<'_> {
@@ -268,7 +277,11 @@ impl Ribbon {
         extra: (Extra, Extra),
     ) -> RibbonOutput {
         let c = &theme.colors;
-        let cx = Ctx { theme, source };
+        let mut cx = Ctx {
+            theme,
+            source,
+            spare: 0.0,
+        };
         let mut out = RibbonOutput::default();
         state.active_tab = state.active_tab.min(self.tabs.len().saturating_sub(1));
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -284,7 +297,8 @@ impl Ribbon {
             return out;
         };
         let available = ui.available_width() - 12.0;
-        let collapsed = self.collapsed_panels(ui, &cx, state, tab, available);
+        let (collapsed, used) = self.collapsed_panels(ui, &cx, state, tab, available);
+        cx.spare = (available - used).max(0.0);
         if !collapsed.iter().any(|c| *c) || state.open_collapsed.is_some_and(|(_, i)| !collapsed[i])
         {
             state.open_collapsed = None;
@@ -304,7 +318,9 @@ impl Ribbon {
                             let (hit, height) =
                                 panel::panel_body(ui, &cx, panel, id, state, &mut out.slots);
                             let width = ui.next_widget_position().x - start + collapse::DIVIDER_W;
-                            state.widths.insert((tab.title, panel.title), width);
+                            // Kept as the panel needs it, without the spare.
+                            let grown = if stretches(panel) { cx.spare } else { 0.0 };
+                            state.widths.insert((tab.title, panel.title), width - grown);
                             if hit.is_some() {
                                 out.clicked = hit;
                             }
@@ -322,7 +338,8 @@ impl Ribbon {
 }
 
 impl Ribbon {
-    /// Which panels of `tab` are collapsed to fit `available`.
+    /// Which panels of `tab` are collapsed to fit `available`, and the width
+    /// they then take.
     fn collapsed_panels(
         &self,
         ui: &mut Ui,
@@ -330,7 +347,7 @@ impl Ribbon {
         state: &mut RibbonState,
         tab: &Tab,
         available: f32,
-    ) -> Vec<bool> {
+    ) -> (Vec<bool>, f32) {
         let now = (
             ui.ctx().pixels_per_point().to_bits(),
             rust_i18n::locale().to_string(),
@@ -359,8 +376,20 @@ impl Ribbon {
             .collect();
         let titles: Vec<&str> = tab.panels.iter().map(|p| p.title).collect();
         let order = collapse::order(&titles, &tab.collapse_first);
-        collapse::plan(&full, &small, &order, available)
+        let collapsed = collapse::plan(&full, &small, &order, available);
+        let used = (0..full.len())
+            .map(|i| if collapsed[i] { small[i] } else { full[i] })
+            .sum();
+        (collapsed, used)
     }
+}
+
+/// Whether `panel` holds a [`Column::Stretch`].
+fn stretches(panel: &Panel) -> bool {
+    panel
+        .columns
+        .iter()
+        .any(|c| matches!(c, Column::Stretch { .. }))
 }
 
 /// How wide `panel` is when whole, found by drawing it where it cannot be
@@ -378,7 +407,8 @@ fn measure(ui: &mut Ui, cx: &Ctx, panel: &Panel, id: (usize, usize), state: &Rib
         split_picks: state.split_picks.clone(),
         ..RibbonState::default()
     };
-    panel::panel_body(&mut hidden, cx, panel, id, &mut scratch, &mut Vec::new());
+    let cx = Ctx { spare: 0.0, ..*cx };
+    panel::panel_body(&mut hidden, &cx, panel, id, &mut scratch, &mut Vec::new());
     hidden.min_rect().width() + collapse::DIVIDER_W
 }
 

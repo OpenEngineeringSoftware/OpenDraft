@@ -220,7 +220,7 @@ pub fn match_properties(ed: &mut Editor) -> Result<(), Cancelled> {
 
 /// A window drawn to the right of its first corner (on the screen) takes only
 /// what it holds; one drawn to the left takes whatever it touches.
-fn window_or_crossing(corners: Vec<Point>, twist: f64) -> Region {
+pub(crate) fn window_or_crossing(corners: Vec<Point>, twist: f64) -> Region {
     let frame = Ccs::new(Point::new(0.0, 0.0), -twist);
     let rightward = match (corners.first(), corners.get(2)) {
         (Some(first), Some(opposite)) => {

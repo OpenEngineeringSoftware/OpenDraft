@@ -84,6 +84,14 @@ pub(super) fn panel_body(
                             ui.vertical(|ui| rows::show(ui, cx, rows, picks, slots))
                                 .inner
                         }
+                        Column::Slot { id, width } | Column::Stretch { id, width } => {
+                            let grow = matches!(column, Column::Stretch { .. });
+                            let width = if grow { width + cx.spare } else { *width };
+                            let size = vec2(width, LARGE_H);
+                            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                            slots.push((*id, rect.shrink2(vec2(2.0, 1.0))));
+                            None
+                        }
                     };
                     if hit.is_some() {
                         clicked = hit;

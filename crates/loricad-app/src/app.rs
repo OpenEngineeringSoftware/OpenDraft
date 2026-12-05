@@ -113,6 +113,8 @@ pub struct LoriCADApp {
     state: AppState,
     ribbon: Ribbon,
     ribbon_state: RibbonState,
+    /// The tab that was showing when the Hatch Creation tab opened.
+    tab_before_hatch: Option<&'static str>,
     dock: DockState<PanelTab>,
     /// Where each panel was last docked, for showing a hidden one again.
     places: dock::Places,
@@ -200,6 +202,7 @@ impl LoriCADApp {
             state,
             ribbon: ribbon_def::default_ribbon(),
             ribbon_state: RibbonState::default(),
+            tab_before_hatch: None,
             dock,
             places,
             detached,

@@ -51,6 +51,7 @@ fn app() -> LoriCADApp {
         state: AppState::new(),
         ribbon: crate::ribbon_def::default_ribbon(),
         ribbon_state: Default::default(),
+        tab_before_hatch: None,
         dock: dock::default_layout(),
         places: Default::default(),
         detached: Default::default(),

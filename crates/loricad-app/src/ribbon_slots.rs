@@ -33,6 +33,8 @@ pub enum SlotEdit {
     Layer(LayerEdit),
     /// A change to the selected objects.
     Attr(AttrEdit),
+    /// A change made in the Hatch Creation tab.
+    Hatch(crate::hatch_tab::HatchTabEdit),
 }
 
 impl AppState {
@@ -43,6 +45,7 @@ impl AppState {
                 self.set_new_object_style(&edit)
             }
             SlotEdit::Attr(edit) => self.set_attrs(&edit, None),
+            SlotEdit::Hatch(edit) => self.hatch_tab(edit),
         }
     }
 }
@@ -87,7 +90,7 @@ pub fn show(
             COLOR_LIST | LINEWEIGHT_LIST | LINETYPE_LIST => {
                 property_list(&mut child, theme, id, slot, document, &selected).map(SlotEdit::Attr)
             }
-            _ => None,
+            _ => crate::hatch_tab_ui::show(&mut child, theme, id, slot, state).map(SlotEdit::Hatch),
         };
         edit = made.or(edit);
     }

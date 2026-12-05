@@ -174,6 +174,8 @@ fn ribbon_texts() -> BTreeSet<&'static str> {
     for context in contexts {
         add_ribbon(&ribbon_for(context), &mut texts);
     }
+    let hatching = crate::ribbon_def::with_hatch_tab(ribbon_for(RibbonContext::Normal));
+    add_ribbon(&hatching, &mut texts);
     texts
 }
 
@@ -204,6 +206,7 @@ fn add_ribbon(ribbon: &Ribbon, texts: &mut BTreeSet<&'static str>) {
                             }
                         }
                     }
+                    Column::Slot { .. } | Column::Stretch { .. } => {}
                 }
             }
         }

@@ -1,36 +1,48 @@
-//! HATCH: fill the area bounded by the selected objects with a pattern, a
-//! solid colour or a user-defined set of lines. The geometry is
-//! `loricad_core::hatch`; this only asks.
+//! HATCH: fill areas with a pattern, a solid colour or a user-defined set of
+//! lines. The geometry is `loricad_core::hatch`; this only asks.
 //!
-//! The command follows the Select Objects route of AutoCAD's `-HATCH`: the
-//! objects are chosen (or were already selected), the hatch is drawn as a
-//! preview at the pointer, and Enter or a click accepts it. Pattern, Scale,
+//! As AutoCAD's HATCH, the areas are chosen one after the other, by points
+//! picked inside them (the boundary is traced from the curves that are
+//! visible, with the objects inside as islands: `loricad_core::hatch::trace`)
+//! or by the objects around them (Select objects; Pick internal point goes
+//! back), mixed as wished. Each one is added to a preview of the hatch, Undo
+//! takes the last one back, and Enter makes one hatch of them all
+//! (`hatch_areas.rs`). A point picked in an island fills it. Objects already
+//! selected when the command starts are the first area. Pattern, Scale,
 //! Angle, Spacing, Double, Style and Origin change the preview and are
 //! remembered as `HPNAME`, `HPSCALE`, `HPANG`, `HPSPACE`, `HPDOUBLE`,
 //! `HPISLANDDETECTION` (see `hatch_memory.rs`). A hatch is put behind its
 //! boundary in the drawing order, as AutoCAD's default `HPDRAWORDER` does.
-//! Without a selection the command asks for an internal point: the boundary
-//! is traced from the curves that are visible, with the objects inside it as
-//! islands (`loricad_core::hatch::trace`). Associativity and several hatches at
-//! once are not built.
+//! Several separate hatches at once (AutoCAD's `HPSEPARATE`) are not built.
 
 use loricad_commands::{Answer, Cancelled, Editor, NumberOptions, Options, PointOptions};
-use loricad_core::hatch::{
-    builtin, loops_and_sources, trace, BoundarySource, HatchError, HatchLimits, HatchLoop,
-    HatchStyle,
-};
-use loricad_core::{Entity, EntityId, Point};
+use loricad_core::hatch::{builtin, HatchError, HatchLimits, HatchStyle};
+use loricad_core::{Entity, EntityId, HatchEntity, Point};
 use loricad_ui::key;
 
 use crate::defaults::EditorDefaults;
+use crate::hatch_areas::{from_objects, from_point, swept_objects, Areas};
 use crate::hatch_memory::{FillChoice, Memory};
 use crate::message_language::because;
 use loricad_commands::Wording;
 
-/// Ends closer than this count as meeting, as for JOIN.
-const GAP: f64 = 1e-6;
-
-const SELECT: &str = key!("Select objects");
+/// The option that chooses areas by their objects.
+pub(crate) const SELECT: &str = key!("Select objects");
+/// The option, and the first prompt, that chooses areas by points.
+pub(crate) const PICK: &str = key!("Pick internal point");
+pub(crate) const PICK_MORE: &str =
+    key!("Pick another internal point or press Enter to accept the hatch");
+pub(crate) const SELECTING: &str = key!("Select objects to hatch");
+pub(crate) const SELECTING_MORE: &str =
+    key!("Select more objects or press Enter to accept the hatch");
+/// Asked while the settings cannot draw the hatch.
+pub(crate) const CHANGE: &str = key!("Change the settings");
+const UNDO: &str = key!("Undo");
+// The options' own prompts, which the Hatch Creation tab answers too.
+pub(crate) const PATTERN: &str = key!("Enter a pattern name, SOLID, USER, or ? to list");
+pub(crate) const SCALE: &str = key!("Specify a scale for the pattern");
+pub(crate) const ANGLE: &str = key!("Specify an angle for the pattern");
+pub(crate) const SPACING: &str = key!("Specify the spacing between lines");
 
 /// What the current settings are, as a line for the command line.
 pub(crate) fn summary(m: &Memory) -> Wording {
@@ -85,8 +97,7 @@ pub(crate) fn with_keywords<T>(
 fn ask_pattern(ed: &Editor) -> Result<(), Cancelled> {
     loop {
         let typed = ed.get_string(
-            Options::<String>::new(key!("Enter a pattern name, SOLID, USER, or ? to list"))
-                .default(ed.defaults().hatch.get().name()),
+            Options::<String>::new(PATTERN).default(ed.defaults().hatch.get().name()),
         )?;
         let text = typed.trim();
         if text == "?" {
@@ -147,28 +158,20 @@ pub(crate) fn adjust(ed: &Editor, keyword: &str) -> Result<(), Cancelled> {
     match keyword {
         "Pattern" => ask_pattern(ed)?,
         "Scale" => {
-            let scale = positive(
-                ed,
-                key!("Specify a scale for the pattern"),
-                ed.defaults().hatch.get().scale,
-            )?;
+            let scale = positive(ed, SCALE, ed.defaults().hatch.get().scale)?;
             ed.defaults().hatch.change(|m| m.scale = scale);
         }
         "Angle" => {
             // Counted from the coordinate system's X axis, as AutoCAD's HPANG.
             let angle = ed.get_angle(
-                NumberOptions::new(key!("Specify an angle for the pattern"))
+                NumberOptions::new(ANGLE)
                     .default(ed.defaults().hatch.get().angle)
                     .turn(),
             )?;
             ed.defaults().hatch.change(|m| m.angle = angle);
         }
         "Spacing" => {
-            let spacing = positive(
-                ed,
-                key!("Specify the spacing between lines"),
-                ed.defaults().hatch.get().spacing,
-            )?;
+            let spacing = positive(ed, SPACING, ed.defaults().hatch.get().spacing)?;
             ed.defaults().hatch.change(|m| m.spacing = spacing);
         }
         "Double" => {
@@ -224,119 +227,135 @@ pub(crate) fn check_tolerance(h: &loricad_core::HatchEntity) -> f64 {
     })
 }
 
-/// What a hatch is to be made from, once found.
-struct Found {
-    loops: Vec<HatchLoop>,
-    /// The objects the outer boundary is made of, for the drawing order.
-    sources: Vec<EntityId>,
-    /// The point it was found from.
-    seed: Option<Point>,
+/// How the areas are being chosen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// By points picked inside them.
+    Points,
+    /// By the objects around them.
+    Objects,
 }
 
-fn source(id: EntityId) -> BoundarySource {
-    BoundarySource::Entity(id)
+/// One answer, whichever way the areas are being chosen.
+enum Got {
+    Point(Point),
+    Objects(Vec<EntityId>),
+    Keyword(String),
+    Enter,
 }
 
-/// The loops of `ids`, or `None` after saying why there are none.
-fn from_objects(ed: &Editor, ids: Vec<EntityId>) -> Result<Option<Found>, Cancelled> {
-    let wanted = ids.clone();
-    let objects = ed.read(move |doc| -> Vec<(EntityId, Entity)> {
-        wanted
-            .iter()
-            .filter_map(|id| doc.object(*id).map(|o| (*id, o.entity.clone())))
-            .collect()
-    })?;
-    let found: Vec<Entity> = objects.iter().map(|(_, e)| e.clone()).collect();
-    match loops_and_sources(&found, GAP) {
-        Ok((pairs, ignored)) => {
-            let loops = pairs
-                .into_iter()
-                .map(|(l, used)| {
-                    l.with_sources(used.iter().map(|&i| source(objects[i].0)).collect())
-                })
-                .collect();
-            if ignored > 0 {
-                ed.say(Wording::count(
-                    ignored,
-                    key!("%{count} object cannot be hatched and was left out."),
-                    key!("%{count} objects cannot be hatched and were left out."),
-                ));
-            }
-            Ok(Some(Found {
-                loops,
-                sources: ids,
-                seed: None,
-            }))
-        }
-        Err(why) => {
-            ed.say(because(key!("Unable to hatch: %{why}."), why));
-            Ok(None)
+/// The hatch `areas` make with the current settings: `Ok(None)` if they make
+/// none (no area yet), `Err(why)` if the settings cannot make one.
+fn hatch_of(ed: &Editor, areas: &Areas) -> Result<Result<Option<HatchEntity>, String>, Cancelled> {
+    let loops = areas.loops();
+    if loops.is_empty() {
+        return Ok(Ok(None));
+    }
+    let ccs = ed.read(|doc| doc.ccs())?;
+    let memory = ed.defaults().hatch.get();
+    let mut hatch = match memory.hatch(loops, ccs) {
+        Ok(h) => h,
+        Err(why) => return Ok(Err(why.to_string())),
+    };
+    hatch.seed_points = areas.seeds();
+    hatch.associative = memory.associative;
+    if !hatch.associative {
+        hatch = hatch.detached();
+    }
+    Ok(Ok(Some(hatch)))
+}
+
+/// Add the area bounded by `ids`, leaving out the objects already chosen.
+fn add_objects(ed: &Editor, areas: &mut Areas, ids: Vec<EntityId>) -> Result<(), Cancelled> {
+    let (known, new): (Vec<EntityId>, Vec<EntityId>) =
+        ids.into_iter().partition(|id| areas.has_selected(*id));
+    if !known.is_empty() {
+        ed.say(Wording::count(
+            known.len(),
+            key!("%{count} object is already part of the hatch."),
+            key!("%{count} objects are already part of the hatch."),
+        ));
+    }
+    if !new.is_empty() {
+        if let Some(area) = from_objects(ed, new)? {
+            areas.push(area);
         }
     }
+    Ok(())
 }
 
-/// The boundary around `at` made by what is visible in the space being
-/// edited, or `None` after saying why there is none.
-fn from_point(ed: &Editor, at: Point) -> Result<Option<Found>, Cancelled> {
-    let drawn = ed.read(|doc| -> Vec<(EntityId, Entity)> {
-        doc.visible_objects()
-            .map(|o| (o.id, o.entity.clone()))
-            .collect()
-    })?;
-    let entities: Vec<Entity> = drawn.iter().map(|(_, e)| e.clone()).collect();
-    let extent = entities
-        .iter()
-        .map(Entity::bounds)
-        .filter(loricad_core::Bounds::is_finite)
-        .reduce(|a, b| a.union(b))
-        .map_or(1.0, |b| (b.max.x - b.min.x).hypot(b.max.y - b.min.y));
-    // Curves are followed to a hundred-thousandth of the drawing's size.
-    match trace(&entities, at, (extent * 1e-5).max(1e-9)) {
-        Ok(t) => Ok(Some(Found {
-            sources: t.outer_sources.iter().map(|&i| drawn[i].0).collect(),
-            loops: t
-                .loops
-                .into_iter()
-                .zip(&t.loop_sources)
-                .map(|(l, used)| l.with_sources(used.iter().map(|&i| source(drawn[i].0)).collect()))
-                .collect(),
-            seed: Some(at),
-        })),
-        Err(why) => {
-            ed.say(because("%{why}.", why));
-            Ok(None)
+/// Ask for the next area, in `mode`, showing `hatch` (the areas so far).
+fn ask(
+    ed: &Editor,
+    mode: Mode,
+    hatch: Option<&HatchEntity>,
+    problem: bool,
+    undo: bool,
+) -> Result<Got, Cancelled> {
+    let fill = ed.defaults().hatch.get().fill;
+    match mode {
+        Mode::Points => {
+            let message = match (hatch, problem) {
+                (_, true) => CHANGE,
+                (None, false) => PICK,
+                (Some(_), false) => PICK_MORE,
+            };
+            let mut options = PointOptions::new(message);
+            if let Some(shown) = hatch.cloned() {
+                options = options.ghost(move |_| vec![Entity::Hatch(Box::new(shown.clone()))]);
+            }
+            let options = options.keyword(SELECT, "SE");
+            let options = if undo {
+                options.keyword(UNDO, "U")
+            } else {
+                options
+            };
+            Ok(match ed.ask_point(with_keywords(options, &fill, true))? {
+                Answer::Value(at) => Got::Point(at),
+                Answer::Keyword(k) => Got::Keyword(k),
+                Answer::Enter => Got::Enter,
+            })
+        }
+        Mode::Objects => {
+            let message = if hatch.is_some() {
+                SELECTING_MORE
+            } else {
+                SELECTING
+            };
+            // Each object clicked (or window drawn) is taken at once, as
+            // in AutoCAD: an option chosen next loses nothing.
+            let mut options = Options::new(message).allow_empty();
+            if let Some(shown) = hatch.cloned() {
+                options = options.ghost(move |_| vec![Entity::Hatch(Box::new(shown.clone()))]);
+            }
+            let options = options.keyword(PICK, "K");
+            let options = if undo {
+                options.keyword(UNDO, "U")
+            } else {
+                options
+            };
+            Ok(
+                match ed.ask_object_or_sweep(with_keywords(options, &fill, true))? {
+                    Answer::Value(swept) => Got::Objects(swept_objects(ed, swept)?),
+                    Answer::Keyword(k) => Got::Keyword(k),
+                    Answer::Enter => Got::Enter,
+                },
+            )
         }
     }
 }
 
 /// HATCH. See the module notes.
 pub fn hatch_objects(ed: &mut Editor) -> Result<(), Cancelled> {
-    let mut found: Option<Found> = None;
-    if !ed.pickset().is_empty() {
-        found = from_objects(ed, ed.pickset().to_vec())?;
+    let mut areas = Areas::default();
+    let mut mode = Mode::Points;
+    let chosen = ed.pickset().to_vec();
+    if !chosen.is_empty() {
+        add_objects(ed, &mut areas, chosen)?;
     }
+    ed.say(summary(&ed.defaults().hatch.get()));
     loop {
-        let Some(current) = &found else {
-            ed.say(summary(&ed.defaults().hatch.get()));
-            let options = with_keywords(
-                PointOptions::new(key!("Pick internal point")),
-                &ed.defaults().hatch.get().fill,
-                true,
-            )
-            .keyword(SELECT, "SE");
-            match ed.ask_point(options)? {
-                Answer::Value(at) => found = from_point(ed, at)?,
-                Answer::Keyword(k) if k == SELECT => {
-                    let ids = ed.get_selection(key!("Select objects to hatch"))?;
-                    found = from_objects(ed, ids)?;
-                }
-                Answer::Keyword(k) => adjust(ed, &k)?,
-                Answer::Enter => return Ok(()),
-            }
-            continue;
-        };
-        let ccs = ed.read(|doc| doc.ccs())?;
-        let mut hatch = match ed.defaults().hatch.get().hatch(current.loops.clone(), ccs) {
+        let hatch = match hatch_of(ed, &areas)? {
             Ok(h) => h,
             Err(why) => {
                 ed.say(because(key!("Unable to hatch: %{why}"), why));
@@ -344,38 +363,48 @@ pub fn hatch_objects(ed: &mut Editor) -> Result<(), Cancelled> {
                 continue;
             }
         };
-        hatch.seed_points = current.seed.into_iter().collect();
-        hatch.associative = ed.defaults().hatch.get().associative;
-        if !hatch.associative {
-            hatch = hatch.detached();
-        }
-        let problem: Option<HatchError> = hatch
-            .evaluate(check_tolerance(&hatch), &HatchLimits::default())
-            .err();
+        let problem: Option<HatchError> = hatch.as_ref().and_then(|h| {
+            h.evaluate(check_tolerance(h), &HatchLimits::default())
+                .err()
+        });
         if let Some(why) = &problem {
             ed.say(because(key!("The hatch cannot be drawn: %{why}."), why));
         }
-        ed.say(summary(&ed.defaults().hatch.get()));
-        let shown = hatch.clone();
-        let options = with_keywords(
-            PointOptions::new(if problem.is_some() {
-                key!("Change the settings")
-            } else {
-                key!("Press Enter or click to accept the hatch")
-            })
-            .ghost(move |_| vec![Entity::Hatch(Box::new(shown.clone()))]),
-            &ed.defaults().hatch.get().fill,
-            true,
-        )
-        .keyword(SELECT, "SE");
-        match ed.ask_point(options)? {
-            Answer::Keyword(k) if k == SELECT => found = None,
-            Answer::Keyword(k) => adjust(ed, &k)?,
-            Answer::Value(_) | Answer::Enter if problem.is_some() => {
-                ed.say(key!("Change the scale or spacing first."));
+        let got = ask(
+            ed,
+            mode,
+            hatch.as_ref(),
+            problem.is_some(),
+            !areas.is_empty(),
+        )?;
+        match got {
+            Got::Point(at) => {
+                if hatch
+                    .as_ref()
+                    .is_some_and(|h| h.contains(at, check_tolerance(h)))
+                {
+                    ed.say(key!("That area is already part of the hatch."));
+                } else if let Some(area) = from_point(ed, at)? {
+                    areas.push(area);
+                }
             }
-            Answer::Value(_) | Answer::Enter => {
-                let sources = current.sources.clone();
+            Got::Objects(ids) => add_objects(ed, &mut areas, ids)?,
+            Got::Keyword(k) if k == SELECT => mode = Mode::Objects,
+            Got::Keyword(k) if k == PICK => mode = Mode::Points,
+            Got::Keyword(k) if k == UNDO => {
+                areas.undo();
+            }
+            Got::Keyword(k) => {
+                adjust(ed, &k)?;
+                ed.say(summary(&ed.defaults().hatch.get()));
+            }
+            Got::Enter => {
+                let Some(hatch) = hatch else { return Ok(()) };
+                if problem.is_some() {
+                    ed.say(key!("Change the scale or spacing first."));
+                    continue;
+                }
+                let sources = areas.sources();
                 ed.transaction("Hatch", move |tx| {
                     // Behind the first of its boundary objects.
                     let first = sources
@@ -677,3 +706,7 @@ mod tests {
         assert!((h.area(1e-3).unwrap() - 140.0).abs() < 1e-6);
     }
 }
+
+#[cfg(test)]
+#[path = "hatch_cmd_areas_tests.rs"]
+mod areas_tests;

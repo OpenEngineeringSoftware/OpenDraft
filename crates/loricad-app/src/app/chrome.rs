@@ -42,13 +42,20 @@ impl LoriCADApp {
     /// then the ribbon under it.
     pub(super) fn ribbon(&mut self, root: &mut egui::Ui) {
         let ctx = &root.ctx().clone();
-        // The Block Editor and layouts bring a tab of their own.
-        use crate::ribbon_def::{ribbon_for, tab_after_change, RibbonContext};
+        // The Block Editor, layouts and HATCH bring a tab of their own.
+        use crate::ribbon_def::{has_hatch_tab, ribbon_for, tab_after_change, RibbonContext};
+        use crate::ribbon_def::{tab_after_hatch, with_hatch_tab};
         let context = RibbonContext::of(&self.state);
-        if context != RibbonContext::shown(&self.ribbon) {
+        let hatching = self.state.hatching();
+        let shown = &self.ribbon;
+        if context != RibbonContext::shown(shown) || hatching != has_hatch_tab(shown) {
             let next = ribbon_for(context);
+            let next = if hatching { with_hatch_tab(next) } else { next };
             let active = self.ribbon_state.active_tab;
-            self.ribbon_state.active_tab = tab_after_change(active, &self.ribbon, &next, context);
+            let otherwise = tab_after_change(active, &self.ribbon, &next, context);
+            let before = &mut self.tab_before_hatch;
+            self.ribbon_state.active_tab =
+                tab_after_hatch(active, otherwise, &self.ribbon, &next, before);
             self.ribbon_state.open_panel = None;
             self.ribbon_state.open_collapsed = None;
             self.ribbon = next;

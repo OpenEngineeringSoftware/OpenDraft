@@ -74,6 +74,7 @@ fn icon_of(panel: &Panel) -> char {
                 Cell::Split(split) | Cell::IconSplit(split) => split.items.first(),
                 Cell::Slot { .. } => None,
             }),
+            Column::Slot { .. } | Column::Stretch { .. } => None,
         };
         if let Some(item) = item {
             return item.icon;

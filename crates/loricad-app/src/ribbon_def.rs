@@ -11,11 +11,16 @@ use loricad_ui::ribbon::{Column, Item, Panel, Ribbon, Tab};
 
 use crate::state::AppState;
 
+mod hatch;
 mod home;
 mod layout;
 mod raster;
 mod view;
 
+pub use hatch::{commands as hatch_commands, tab_after_hatch, with_hatch_tab};
+pub use hatch::{
+    has_hatch_tab, OPTIONS as HATCH_OPTIONS, PATTERN_GALLERY, PROPERTIES as HATCH_PROPERTIES,
+};
 pub use layout::LAYOUT_TAB;
 
 /// The title of the contextual tab shown while the Block Editor is open.
@@ -43,13 +48,19 @@ impl RibbonContext {
         }
     }
 
-    /// The context `ribbon` was made for, told by its contextual tab.
+    /// The context `ribbon` was made for, told by its contextual tab (the
+    /// Hatch Creation tab may follow it).
     pub fn shown(ribbon: &Ribbon) -> Self {
-        match ribbon.tabs.last().filter(|t| t.contextual).map(|t| t.title) {
-            Some(BLOCK_EDITOR_TAB) => Self::BlockEditor,
-            Some(LAYOUT_TAB) => Self::Layout,
+        let contextual = ribbon.tabs.iter().filter(|t| t.contextual);
+        let found = contextual.map(|t| match t.title {
+            BLOCK_EDITOR_TAB => Self::BlockEditor,
+            LAYOUT_TAB => Self::Layout,
             _ => Self::Normal,
-        }
+        });
+        found.fold(
+            Self::Normal,
+            |was, it| if it == Self::Normal { was } else { it },
+        )
     }
 }
 
@@ -364,6 +375,7 @@ fn commands(tab: &Tab) -> Vec<&'static str> {
                         }
                     }
                 }
+                Column::Slot { .. } | Column::Stretch { .. } => {}
             }
         }
         ids.extend(panel.extra.iter().map(|i| i.command));

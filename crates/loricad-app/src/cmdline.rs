@@ -25,6 +25,8 @@ pub struct CommandLine {
     /// Echoed commands, prompts with the answers given, and messages, in
     /// English (see [`CommandLine::shown_log`]).
     pub log: Vec<String>,
+    /// Answers the Hatch Creation tab has still to give (`hatch_tab.rs`).
+    pub(crate) hatch_steps: crate::hatch_tab::HatchSteps,
     /// The wording of each line of `log` that has values.
     wordings: Vec<Option<loricad_commands::Wording>>,
     /// Highlighted suggestion row.

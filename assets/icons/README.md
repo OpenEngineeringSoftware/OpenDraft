@@ -198,6 +198,10 @@ The starting drawings are Lucide's (ISC licence, `LICENSE-Lucide.txt`).
 | ![](group-manager.svg) | `group-manager.svg` | list | Group Manager |
 | ![](group-selection.svg) | `group-selection.svg` | square-mouse-pointer | Group Selection On/Off |
 | ![](group-ungroup.svg) | `group-ungroup.svg` | ungroup | Ungroup |
+| ![](hatch-finish.svg) | `hatch-finish.svg` | check | Finish (A tick: the hatch is accepted.) |
+| ![](hatch-pick-points.svg) | `hatch-pick-points.svg` | dot | Pick Points (Lucide's dot: a point picked inside the area.) |
+| ![](hatch-select.svg) | `hatch-select.svg` | mouse-pointer-2 | Select Objects |
+| ![](hatch-set-origin.svg) | `hatch-set-origin.svg` | axis-3d | Set Origin (The CCS axes: where the pattern starts.) |
 | ![](home-more.svg) | `home-more.svg` | ellipsis | app/home_page/controls.rs |
 | ![](home-pin.svg) | `home-pin.svg` | pin | app/home_page/cards.rs, app/home_page/controls.rs |
 | ![](home-template.svg) | `home-template.svg` | layout-template | app/file_menu.rs, app/file_menu/keys.rs, app/home_page/start.rs |

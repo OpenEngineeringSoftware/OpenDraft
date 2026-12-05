@@ -222,6 +222,13 @@ icons! {
     GROUP_MANAGER = '\u{e10b}';
     GROUP_SELECTION = '\u{e201}';
     GROUP_UNGROUP = '\u{e46b}';
+    /// A tick: the hatch is accepted.
+    HATCH_FINISH = '\u{e070}';
+    /// Lucide's dot: a point picked inside the area.
+    HATCH_PICK_POINTS = '\u{e453}';
+    HATCH_SELECT = '\u{e1c2}';
+    /// The CCS axes: where the pattern starts.
+    HATCH_SET_ORIGIN = '\u{e2fd}';
     HOME_MORE = '\u{e0ba}';
     HOME_PIN = '\u{e258}';
     HOME_TEMPLATE = '\u{e206}';
